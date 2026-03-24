@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 if TYPE_CHECKING:
     from tools.models import ToolModelCategory
 
-from .shared import ModelCapabilities, ModelResponse, ProviderType
+from .shared import ModelCapabilities, ModelResponse, ProviderType, QuotaExhaustedError
 
 logger = logging.getLogger(__name__)
 
@@ -239,6 +239,20 @@ class ModelProvider(ABC):
 
         return any(indicator in error_str for indicator in retryable_indicators)
 
+    def _is_quota_exhausted(self, error: Exception) -> bool:
+        """Return True when the error indicates a quota/rate-limit exhaustion.
+
+        Detects 429 errors combined with quota-specific keywords that indicate
+        the limit is not a transient per-minute rate limit but a hard quota cap.
+        """
+        error_str = str(error).lower()
+        has_429 = "429" in error_str or "rate limit" in error_str
+        quota_indicators = ["quota", "resource_exhausted", "exceeded", "billing", "insufficient"]
+        has_quota = any(indicator in error_str for indicator in quota_indicators)
+        # If 429 + quota keywords → quota exhausted
+        # Also catch pure "rate limit" without quota keywords as potential exhaustion
+        return has_429 and (has_quota or "rate limit" in error_str)
+
     def _run_with_retries(
         self,
         operation: Callable[[], Any],
@@ -279,6 +293,13 @@ class ModelProvider(ABC):
                 # Decide whether to retry based on subclass hook
                 retryable = self._is_error_retryable(exc)
                 if not retryable or attempt_number >= attempts:
+                    # Wrap quota-exhaustion errors so the FallbackService can intercept them
+                    if self._is_quota_exhausted(exc):
+                        raise QuotaExhaustedError(
+                            provider_type=str(self.get_provider_type()),
+                            model_name=log_prefix or self.__class__.__name__,
+                            original_error=exc,
+                        ) from exc
                     raise
 
                 delay_idx = min(attempt_index, len(delays) - 1) if delays else -1

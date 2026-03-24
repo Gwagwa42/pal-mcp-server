@@ -30,6 +30,10 @@ DEFAULT_MODEL = get_env("DEFAULT_MODEL", "auto") or "auto"
 # Auto mode detection - when DEFAULT_MODEL is "auto", Claude picks the model
 IS_AUTO_MODE = DEFAULT_MODEL.lower() == "auto"
 
+# Ollama fallback: automatically retry with local Ollama models when cloud quota is exhausted (429)
+# Requires CUSTOM_API_URL to be set (e.g. http://localhost:11434/v1)
+ENABLE_OLLAMA_FALLBACK = (get_env("ENABLE_OLLAMA_FALLBACK", "false") or "false").lower() == "true"
+
 # Each provider (gemini.py, openai.py, xai.py, dial.py, openrouter.py, custom.py, azure_openai.py)
 # defines its own MODEL_CAPABILITIES
 # with detailed descriptions. Tools use ModelProviderRegistry.get_available_model_names()

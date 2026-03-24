@@ -1489,15 +1489,28 @@ class BaseWorkflowMixin(ABC):
             for warning in temp_warnings:
                 logger.warning(warning)
 
-            # Generate AI response - use request parameters if available
-            model_response = provider.generate_content(
-                prompt=prompt,
-                model_name=model_name,
-                system_prompt=system_prompt,
-                temperature=validated_temperature,
-                thinking_mode=self.get_request_thinking_mode(request),
-                images=list(set(self.consolidated_findings.images)) if self.consolidated_findings.images else None,
+            # Generate AI response with automatic Ollama fallback on quota exhaustion
+            from utils.fallback_service import FallbackService
+
+            model_response, fallback_used = FallbackService.execute_with_fallback(
+                provider=provider,
+                generate_kwargs={
+                    "prompt": prompt,
+                    "model_name": model_name,
+                    "system_prompt": system_prompt,
+                    "temperature": validated_temperature,
+                    "thinking_mode": self.get_request_thinking_mode(request),
+                    "images": list(set(self.consolidated_findings.images)) if self.consolidated_findings.images else None,
+                },
+                tool_category=self.get_model_category(),
             )
+
+            if fallback_used:
+                logger.info(
+                    "[Fallback Ollama] Quota cloud épuisé — "
+                    "réponse workflow générée par le modèle local : %s",
+                    model_response.model_name or "ollama",
+                )
 
             if model_response.content:
                 content = model_response.content.strip()

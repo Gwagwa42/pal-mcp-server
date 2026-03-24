@@ -440,21 +440,38 @@ class SimpleTool(BaseTool):
             # Resolve model capabilities for feature gating
             supports_thinking = capabilities.supports_extended_thinking
 
-            # Generate content with provider abstraction
-            model_response = provider.generate_content(
-                prompt=prompt,
-                model_name=self._current_model_name,
-                system_prompt=system_prompt,
-                temperature=temperature,
-                thinking_mode=thinking_mode if supports_thinking else None,
-                images=images if images else None,
+            # Generate content with provider abstraction and automatic Ollama fallback
+            from utils.fallback_service import FallbackService
+
+            model_response, fallback_used = FallbackService.execute_with_fallback(
+                provider=provider,
+                generate_kwargs={
+                    "prompt": prompt,
+                    "model_name": self._current_model_name,
+                    "system_prompt": system_prompt,
+                    "temperature": temperature,
+                    "thinking_mode": thinking_mode if supports_thinking else None,
+                    "images": images if images else None,
+                },
+                tool_category=self.get_model_category(),
             )
+
+            if fallback_used:
+                fallback_notice = (
+                    f"[Fallback Ollama] Quota cloud épuisé — "
+                    f"réponse générée par le modèle local : {model_response.model_name or 'ollama'}"
+                )
+                logger.info(fallback_notice)
 
             logger.info(f"Received response from {provider.get_provider_type().value} API for {self.get_name()}")
 
             # Process the model's response
             if model_response.content:
                 raw_text = model_response.content
+
+                # Prepend fallback notice so the caller knows the source
+                if fallback_used:
+                    raw_text = f"⚠️ {fallback_notice}\n\n{raw_text}"
 
                 # Create model info for conversation tracking
                 model_info = {
